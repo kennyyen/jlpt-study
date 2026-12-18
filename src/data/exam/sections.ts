@@ -1,11 +1,12 @@
-import type { ExamQuestion, Level, QuestionType } from "@/lib/types";
+import { correctOption, type ExamQuestion, type Level, type Listening, type QuestionType } from "@/lib/types";
 
-export type SectionId = "vocabulary" | "grammar" | "reading";
+export type SectionId = "vocabulary" | "grammar" | "reading" | "listening";
 
 export const SECTIONS: { id: SectionId; ja: string; en: string }[] = [
   { id: "vocabulary", ja: "文字・語彙", en: "Vocabulary" },
   { id: "grammar", ja: "文法", en: "Grammar" },
   { id: "reading", ja: "読解", en: "Reading" },
+  { id: "listening", ja: "聴解", en: "Listening" },
 ];
 
 /** Question types in the order they appear on the test. */
@@ -74,6 +75,41 @@ export const QUESTION_TYPES: {
     instruction: "次の文章を読んで、質問に答えなさい。答えは、1・2・3・4から最もよいものを一つえらびなさい。",
     seconds: 180,
   },
+  {
+    type: "listening-task",
+    section: "listening",
+    label: "Task-based (課題理解)",
+    instruction: "まず質問を聞いてください。それから話を聞いて、1から4の中から、最もよいものを一つえらんでください。",
+    seconds: 120,
+  },
+  {
+    type: "listening-point",
+    section: "listening",
+    label: "Key points (ポイント理解)",
+    instruction: "まず質問を聞いて、せんたくしを読んでください。それから話を聞いて、1から4の中から、最もよいものを一つえらんでください。",
+    seconds: 120,
+  },
+  {
+    type: "listening-summary",
+    section: "listening",
+    label: "Overview (概要理解)",
+    instruction: "せんたくしは書いてありません。まず話を聞いてください。それから、質問とせんたくしを聞いて、1から4の中から、最もよいものを一つえらんでください。",
+    seconds: 100,
+  },
+  {
+    type: "listening-utterance",
+    section: "listening",
+    label: "What to say (発話表現)",
+    instruction: "場面の説明を聞いてください。その人は何と言いますか。1から3の中から、最もよいものを一つえらんでください。",
+    seconds: 45,
+  },
+  {
+    type: "listening-response",
+    section: "listening",
+    label: "Quick response (即時応答)",
+    instruction: "せんたくしは書いてありません。まず文を聞いてください。それから、その返事を聞いて、1から3の中から、最もよいものを一つえらんでください。",
+    seconds: 30,
+  },
 ];
 
 export const TYPE_INFO = Object.fromEntries(QUESTION_TYPES.map((t) => [t.type, t])) as Record<
@@ -81,13 +117,13 @@ export const TYPE_INFO = Object.fromEntries(QUESTION_TYPES.map((t) => [t.type, t
   (typeof QUESTION_TYPES)[number]
 >;
 
-type Options = ExamQuestion["options"];
+type Options = [string, string, string, string];
 
 /** The question as a complete Japanese sentence to read aloud once the answer is shown. */
 export function spokenText(q: ExamQuestion): string {
   if (q.sentence) return q.sentence;
-  if (q.type === "usage") return q.options[0];
-  return q.prompt.replace(/\{\{(.+?)\}\}/g, "$1").replace("（　）", q.options[0]);
+  if (q.type === "usage") return correctOption(q);
+  return q.prompt.replace(/\{\{(.+?)\}\}/g, "$1").replace("（　）", correctOption(q));
 }
 
 /**
@@ -134,4 +170,20 @@ export function questions(level: Level) {
       }));
     },
   };
+}
+
+/**
+ * Helper for listening questions. Options keep the order they're heard in;
+ * `answer` is the index of the correct one. The prompt shown after answering
+ * is the spoken question.
+ */
+export function listeningQuestions(level: Level) {
+  return (
+    id: string,
+    type: Extract<QuestionType, `listening-${string}`>,
+    listening: Listening,
+    options: string[],
+    answer: number,
+    explanation: string,
+  ): ExamQuestion => ({ id, level, type, prompt: listening.question, options, answer, explanation, listening });
 }

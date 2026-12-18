@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Nav } from "@/components/Nav";
 import { SpeechRateToggle } from "@/components/SpeakButton";
+import { VOICE_CREDITS } from "@/lib/audio";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -17,6 +18,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <footer className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 py-6 text-xs text-muted">
           <span>Progress is saved in this browser only.</span>
           <SpeechRateToggle />
+          <span className="w-full text-center" lang="ja">
+            Audio: {VOICE_CREDITS.join("、")}
+          </span>
         </footer>
       </body>
     </html>
