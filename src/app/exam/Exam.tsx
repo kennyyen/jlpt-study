@@ -5,7 +5,7 @@ import { LevelPicker, useLevel } from "@/components/LevelPicker";
 import { EXAM_QUESTIONS, QUESTION_TYPES, SECTIONS, TYPE_INFO, type SectionId } from "@/data/exam";
 import { CLEAR_AFTER, compareMistakes, needsReview, recordAnswer, type ExamLog } from "@/lib/examLog";
 import { useStoredState } from "@/lib/storage";
-import type { ExamQuestion, Level, QuestionType } from "@/lib/types";
+import { correctOption, type ExamQuestion, type Level, type QuestionType } from "@/lib/types";
 import { QuestionView } from "./QuestionView";
 
 const AVAILABLE = new Set<Level>(EXAM_QUESTIONS.map((q) => q.level));
@@ -28,6 +28,8 @@ interface Session {
   revealed: boolean;
   /** Mock: epoch ms when time runs out. */
   deadline: number;
+  /** Mock: show each answer right away instead of after submitting. */
+  instant: boolean;
   finished: boolean;
   /** Mock: how many times each question had been missed before this exam. */
   missedBefore: Record<string, number>;
@@ -43,6 +45,7 @@ interface HistoryEntry {
 
 const NO_HISTORY: HistoryEntry[] = [];
 const NO_LOG: ExamLog = {};
+const INSTANT_DEFAULT = false;
 
 function shuffle<T>(items: T[]): T[] {
   const a = [...items];
@@ -54,14 +57,18 @@ function shuffle<T>(items: T[]): T[] {
 }
 
 function toItems(questions: ExamQuestion[]): Item[] {
-  return questions.map((question) => ({ question, options: shuffle(question.options) }));
+  // Listening options are heard in order, so only unordered options are shuffled.
+  return questions.map((question) => ({
+    question,
+    options: question.answer === undefined ? shuffle(question.options) : question.options,
+  }));
 }
 
 function score(session: Session) {
   const sections: Partial<Record<SectionId, [number, number]>> = {};
   let correct = 0;
   for (const { question } of session.items) {
-    const ok = session.answers[question.id] === question.options[0];
+    const ok = session.answers[question.id] === correctOption(question);
     const section = TYPE_INFO[question.type].section;
     const [c, t] = sections[section] ?? [0, 0];
     sections[section] = [c + (ok ? 1 : 0), t + 1];
@@ -80,6 +87,7 @@ export function Exam() {
   const level = AVAILABLE.has(storedLevel) ? storedLevel : FALLBACK_LEVEL;
   const [history, setHistory] = useStoredState("jlpt:exam-history", NO_HISTORY);
   const [log, setLog] = useStoredState("jlpt:exam-log", NO_LOG);
+  const [instantMock, setInstantMock] = useStoredState("jlpt:mock-instant", INSTANT_DEFAULT);
   const [session, setSession] = useState<Session | null>(null);
   const [now, setNow] = useState(0);
 
@@ -101,6 +109,7 @@ export function Exam() {
       answers: {},
       revealed: false,
       deadline: start + seconds * 1000,
+      instant: instantMock,
       finished: false,
       missedBefore: Object.fromEntries(ordered.map((q) => [q.id, log[q.id]?.wrong ?? 0])),
     });
@@ -114,6 +123,7 @@ export function Exam() {
       answers: {},
       revealed: false,
       deadline: 0,
+      instant: true,
       finished: false,
       missedBefore: {},
     });
@@ -130,6 +140,7 @@ export function Exam() {
       answers: {},
       revealed: false,
       deadline: 0,
+      instant: true,
       finished: false,
       missedBefore: {},
     });
@@ -142,10 +153,11 @@ export function Exam() {
       const result = score(session);
       setHistory((h) => [{ level, date: now, ...result }, ...h].slice(0, 10));
       // Unanswered questions (e.g. when time runs out) aren't counted as mistakes.
-      setLog((l) =>
+      // With instant answers, each answer was already recorded when it was picked.
+      if (!session.instant) setLog((l) =>
         session.items.reduce((acc, { question }) => {
           const picked = session.answers[question.id];
-          return picked === undefined ? acc : recordAnswer(acc, question.id, picked === question.options[0], now);
+          return picked === undefined ? acc : recordAnswer(acc, question.id, picked === correctOption(question), now);
         }, l),
       );
     }
@@ -180,6 +192,8 @@ export function Exam() {
         mistakes={mistakes.length}
         onReview={startReview}
         onMock={startMock}
+        instantMock={instantMock}
+        onInstantMock={setInstantMock}
         onPractice={startPractice}
       />
     );
@@ -197,10 +211,10 @@ export function Exam() {
 
   function pick(option: string) {
     if (!session || session.revealed) return;
-    const instant = session.mode !== "mock";
+    const instant = session.instant;
     if (instant) {
       // Practice and review answers are recorded right away; mock answers on submit.
-      setLog((l) => recordAnswer(l, item.question.id, option === item.question.options[0], Date.now()));
+      setLog((l) => recordAnswer(l, item.question.id, option === correctOption(item.question), Date.now()));
     }
     setSession({
       ...session,
@@ -247,6 +261,8 @@ export function Exam() {
       )}
 
       <QuestionView
+        key={item.question.id}
+        playOnce={session.mode === "mock"}
         question={item.question}
         number={index + 1}
         options={item.options}
@@ -255,7 +271,7 @@ export function Exam() {
         onPick={pick}
       />
 
-      {session.mode !== "mock" ? (
+      {session.instant ? (
         session.revealed && (
           <button
             onClick={() => (isLast ? finish() : go(index + 1))}
@@ -325,6 +341,8 @@ function Setup({
   mistakes,
   onReview,
   onMock,
+  instantMock,
+  onInstantMock,
   onPractice,
 }: {
   level: Level;
@@ -336,6 +354,8 @@ function Setup({
   mistakes: number;
   onReview: () => void;
   onMock: () => void;
+  instantMock: boolean;
+  onInstantMock: (on: boolean) => void;
   onPractice: (type: QuestionType) => void;
 }) {
   const minutes = Math.round(questions.reduce((sum, q) => sum + TYPE_INFO[q.type].seconds, 0) / 60);
@@ -377,9 +397,23 @@ function Setup({
       <section className="rounded-xl border border-border bg-surface p-6">
         <h2 className="text-lg font-semibold">Mock exam</h2>
         <p className="mt-1 text-sm text-muted">
-          All {questions.length} {level} questions in test order — vocabulary, grammar, then reading — with a{" "}
-          {minutes}-minute timer. Answers and scores are shown only after you submit.
+          All {questions.length} {level} questions in test order — vocabulary, grammar, reading, then listening — with a{" "}
+          {minutes}-minute timer. As on the real test, each listening recording plays only once.
         </p>
+        <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={instantMock}
+            onChange={(e) => onInstantMock(e.target.checked)}
+            className="mt-0.5 accent-[var(--accent)]"
+          />
+          <span>
+            Show the answer after each question
+            <span className="block text-muted">
+              Off: answers and scores appear only after you submit, like the real test.
+            </span>
+          </span>
+        </label>
         <button
           onClick={onMock}
           className="mt-4 rounded-lg bg-accent px-6 py-2.5 font-semibold text-white hover:opacity-90"
@@ -508,7 +542,7 @@ function Results({ session, onBack }: { session: Session; onBack: () => void }) 
   const result = score(session);
   const missed = session.items
     .map((item, i) => ({ ...item, number: i + 1 }))
-    .filter(({ question }) => session.answers[question.id] !== question.options[0]);
+    .filter(({ question }) => session.answers[question.id] !== correctOption(question));
 
   return (
     <div className="space-y-6">
